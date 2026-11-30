@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<mime-info xmlns="http://www.freedesktop.org/standards/shared-mime-info">
+  <mime-type type="application/x-age">
+    <comment>age encrypted file</comment>
+    <comment xml:lang="en">age encrypted file</comment>
+    <glob pattern="*.age"/>
+    <magic priority="80">
+      <match type="string" value="age-encryption.org/v1" offset="0"/>
+    </magic>
+    <magic priority="80">
+      <match type="string" value="-----BEGIN AGE ENCRYPTED FILE-----" offset="0"/>
+    </magic>
+  </mime-type>
+</mime-info>

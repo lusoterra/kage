@@ -1,0 +1,14 @@
+{
+    "KPlugin": {
+        "Description": "Read-only support for age-encrypted files",
+        "MimeTypes": [
+            "application/x-age"
+        ],
+        "Name": "age plugin",
+        "Version": "0.1.0"
+    },
+    "X-KDE-Priority": 150,
+    "application/x-age": {
+        "SupportsTesting": true
+    }
+}
