@@ -118,13 +118,16 @@ bool AgePlugin::ensureSecret(const AgeHeader &header)
             return false;
         }
 
-        const QString password = query.password();
+        QString password = query.password();
         if (password.isEmpty()) {
             Q_EMIT cancelled();
             return false;
         }
 
         m_secret = password.toUtf8();
+        // Wipe the temporary UTF-16 copy before it is freed.  (The query's own
+        // buffer is owned by Kerfuffle and cleared there.)
+        password.fill(QChar(u'\0'));
         m_haveSecret = true;
         m_retry = false;
         return true;

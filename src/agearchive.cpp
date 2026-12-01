@@ -136,6 +136,26 @@ int createMemoryFile(QString *error)
     return -1;
 }
 
+// Seek-based formats (7z, rar, cab, xar, iso) are buffered into an anonymous
+// memory file before parsing.  That buffer is roughly the size of the input but
+// lives in RAM/swap, so a pathological input could exhaust memory.  Cap it; the
+// ceiling can be raised (or disabled with 0) via KAGE_MAX_PLAINTEXT_MB.
+qint64 maxBufferedPlaintext()
+{
+    static const qint64 limit = []() -> qint64 {
+        bool ok = false;
+        const qlonglong mb = qgetenv("KAGE_MAX_PLAINTEXT_MB").toLongLong(&ok);
+        if (!ok) {
+            return qint64(4096) * 1024 * 1024; // default 4 GiB
+        }
+        if (mb <= 0) {
+            return 0; // unlimited
+        }
+        return qint64(mb) * 1024 * 1024;
+    }();
+    return limit;
+}
+
 bool writeAll(int fd, const char *data, qint64 size, QString *error)
 {
     qint64 written = 0;
@@ -235,6 +255,9 @@ public:
                 return false;
             }
 
+            const qint64 limit = maxBufferedPlaintext();
+            qint64 bufferedBytes = m_prefix.size();
+
             QByteArray buffer(64 * 1024, '\0');
             for (;;) {
                 if (cancelled()) {
@@ -249,6 +272,15 @@ public:
                 }
                 if (n == 0) {
                     break;
+                }
+                bufferedBytes += n;
+                if (limit > 0 && bufferedBytes > limit) {
+                    abort();
+                    *error = QStringLiteral(
+                        "The decrypted data exceeds the %1 MiB in-memory limit for this archive "
+                        "format. Raise KAGE_MAX_PLAINTEXT_MB to open it.")
+                                 .arg(limit / (1024 * 1024));
+                    return false;
                 }
                 if (!writeAll(m_memfd, buffer.constData(), n, error)) {
                     return false;
@@ -702,16 +734,42 @@ bool extractAgeArchive(const AgeArchiveOptions &options,
 
     // An empty decrypted stream still represents one empty file.
     if (session.emptyPlaintext()) {
-        const QString name = session.rawName();
+        const QString name = QDir::cleanPath(session.rawName());
         const bool selected = isSelected(name, wanted, extractAll);
-        if (selected) {
-            QFile file(name);
-            if (file.open(QIODevice::WriteOnly)) {
-                file.close();
-                ++(*writtenEntries);
-            } else {
-                *error = QStringLiteral("Could not create %1.").arg(name);
-                ok = false;
+        const bool validName = !name.isEmpty() && name != QLatin1String(".")
+            && name != QLatin1String("..") && !name.startsWith(QStringLiteral("../"))
+            && !QDir::isAbsolutePath(name);
+        if (selected && validName) {
+            bool write = true;
+            const QString absolutePath = QDir(destination).filePath(name);
+            if (QFileInfo::exists(absolutePath) || QFileInfo(absolutePath).isSymLink()) {
+                Kerfuffle::OverwriteQuery query(absolutePath);
+                query.setArchiveFileName(options.archivePath);
+                query.setArchiveMimeType(QStringLiteral("application/x-age"));
+                query.setDestination(destination);
+                query.setNoRenameMode(true);
+                if (options.askUser) {
+                    options.askUser(&query);
+                    query.waitForResponse();
+                }
+                if (query.responseCancelled()) {
+                    *cancelled = true;
+                    *error = QStringLiteral("Cancelled.");
+                    ok = false;
+                    write = false;
+                } else if (query.responseAutoSkip() || query.responseSkip()) {
+                    write = false;
+                }
+            }
+            if (write) {
+                QFile file(name);
+                if (file.open(QIODevice::WriteOnly)) {
+                    file.close();
+                    ++(*writtenEntries);
+                } else {
+                    *error = QStringLiteral("Could not create %1.").arg(name);
+                    ok = false;
+                }
             }
         }
         archive_write_free(writer);

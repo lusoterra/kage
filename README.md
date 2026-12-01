@@ -62,7 +62,9 @@ Restart Ark afterwards. In Ark's plugin settings the plugin is called
   permissions and timestamps.
 - 7z, rar, xar, cab and ISO payloads are spooled into an anonymous `memfd`
   because libarchive needs seeking for them. Everything else is streamed
-  directly from age.
+  directly from age. The spooled buffer lives in RAM/swap and is capped at
+  4 GiB by default; set `KAGE_MAX_PLAINTEXT_MB` to change the ceiling (0
+  removes the limit).
 
 ## Security notes
 

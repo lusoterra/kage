@@ -4,6 +4,7 @@
 #include <KPtyProcess>
 
 #include <QElapsedTimer>
+#include <QFileInfo>
 #include <QProcess>
 
 #include <utility>
@@ -94,7 +95,7 @@ bool AgeStream::start(QString *error)
             feedIdentityOnStdin = true;
         } else if (!m_identityFiles.isEmpty()) {
             for (const QString &identity : std::as_const(m_identityFiles)) {
-                arguments << QStringLiteral("-i") << identity;
+                arguments << QStringLiteral("-i") << QFileInfo(identity).absoluteFilePath();
             }
         } else {
             *error = QStringLiteral("No age identity was provided.");
@@ -102,7 +103,9 @@ bool AgeStream::start(QString *error)
         }
     }
 
-    arguments << m_archivePath;
+    // Pass an absolute path so a file whose name begins with "-" can never be
+    // parsed as an option by age/rage (argument injection).
+    arguments << QFileInfo(m_archivePath).absoluteFilePath();
 
     if (m_auth == AgeAuth::Passphrase) {
         m_ptyProcess = new KPtyProcess;
@@ -154,6 +157,15 @@ bool AgeStream::start(QString *error)
         m_ptyProcess->pty()->waitForBytesWritten(1000);
         line.fill('\0');
         clearSecret();
+
+        // Drain any terminal echo of the passphrase so it is not later read back
+        // by finish() and surfaced in an error message.  age disables echo before
+        // reading, so this is normally empty; the contents are secret and are
+        // wiped rather than inspected.
+        while (m_ptyProcess->pty()->waitForReadyRead(50)) {
+            QByteArray echoed = m_ptyProcess->pty()->readAll();
+            echoed.fill('\0');
+        }
         return true;
     }
 
