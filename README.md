@@ -15,8 +15,10 @@ inside after decryption.
 
 The script detects the installed Ark version, downloads the matching Ark
 source archive once into `~/.cache/kage/ark-<version>`, and uses only its
-`kerfuffle/` headers. Nothing is vendored into this repository. If you already
-have an Ark source tree:
+`kerfuffle/` headers. Nothing is vendored into this repository. If you run the
+script through `sudo`, the cache and the build directory are still created for
+and owned by the user who invoked `sudo`, not by root. If you already have an
+Ark source tree:
 
 ```sh
 KAGE_ARK_SOURCE_DIR=/path/to/ark ./build.sh

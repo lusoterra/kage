@@ -41,6 +41,43 @@ EOF
     esac
 done
 
+# Running the whole script through sudo would otherwise download into
+# /root/.cache and leave a root-owned ./build next to the sources.  Remember
+# the account that invoked sudo so the cache and the build directory stay
+# owned by that user.
+keep_owner=0
+run_uid="$(id -u)"
+run_gid="$(id -g)"
+cache_home="${XDG_CACHE_HOME:-$HOME/.cache}"
+if [[ "$run_uid" -eq 0 && -n "${SUDO_USER:-}" && "${SUDO_USER}" != root ]]; then
+    keep_owner=1
+    run_user="$SUDO_USER"
+    run_uid="${SUDO_UID:-$(id -u "$run_user")}"
+    run_gid="${SUDO_GID:-$(id -g "$run_user")}"
+    user_home="$(getent passwd "$run_user" 2>/dev/null | cut -d: -f6)"
+    if [[ -z "$user_home" ]]; then
+        user_home="$(eval echo "~$run_user")"
+    fi
+    if [[ "${XDG_CACHE_HOME:-}" == /* && "${XDG_CACHE_HOME}" != /root/* ]]; then
+        cache_home="$XDG_CACHE_HOME"
+    else
+        cache_home="${user_home}/.cache"
+    fi
+fi
+cache_root="${cache_home}/kage"
+
+# Give paths created by a sudo run back to the invoking user.
+restore_owner() {
+    local path="$1"
+    if [[ "$keep_owner" -eq 0 || ! -e "$path" ]]; then
+        return 0
+    fi
+    if [[ "$(stat -c %u:%g -- "$path" 2>/dev/null)" == "$run_uid:$run_gid" ]]; then
+        return 0
+    fi
+    chown -R -- "$run_uid:$run_gid" "$path"
+}
+
 if [[ "$do_clean" -eq 1 ]]; then
     rm -rf -- "$build_dir"
 fi
@@ -66,7 +103,6 @@ else
         exit 1
     fi
 
-    cache_root="${XDG_CACHE_HOME:-$HOME/.cache}/kage"
     ark_source="${cache_root}/ark-${ark_version}"
 
     if [[ ! -f "${ark_source}/kerfuffle/archiveinterface.h" ]]; then
@@ -115,6 +151,9 @@ else
         rm -rf -- "$ark_source"
         mv "$tmp" "$ark_source"
     fi
+
+    # Everything under the cache may have been created as root by sudo.
+    restore_owner "$cache_root"
 fi
 
 if [[ ! -f "${ark_source}/kerfuffle/archiveinterface.h" ]]; then
@@ -140,6 +179,10 @@ cmake -S "$root" -B "$build_dir" "${generator[@]}" \
 
 echo "Building with ${jobs} job(s)"
 cmake --build "$build_dir" --parallel "$jobs" 2>&1 | tee "${build_dir}/build.log"
+
+# A sudo run builds as root; hand the tree back so a later plain ./build.sh
+# can update it without permission errors.
+restore_owner "$build_dir"
 
 if [[ "$do_install" -eq 1 ]]; then
     echo "Installing to ${prefix}"
